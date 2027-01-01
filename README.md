@@ -1,9 +1,9 @@
 # Subtria
 
+[1단계 구현 리뷰](docs/STAGE1_REVIEW.md) · [프리셋과 공연장 보정 계획](docs/SPEC.md#프리셋과-공연장-보정)
+
 연주 강도에 따라 배음이 살아나고 저역의 중심이 유지되는 베이스 프로세서를 만든다.
 첫 대상은 Windows REAPER에서 사용하는 단일 VST3 플러그인이다. AU는 이후에 검토한다.
-
-현재는 설계 단계다. v2.0은 기획서 버전이며 아직 실행 파일이나 빌드 절차는 없다.
 
 - [Subtria Specification v2.0](docs/SPEC.md)에서 제품 범위와 첫 구현 단위를 확인한다.
 - [검증 계획](docs/VERIFICATION.md)에서 재현 절차, 청음 실험과 기록 양식을 확인한다.
