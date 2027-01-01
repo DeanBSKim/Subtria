@@ -15,8 +15,11 @@ set(SUBTRIA_JUCE_TAG "9.0.7" CACHE STRING "JUCE git tag fetched when SUBTRIA_JUC
 # Pure C++20 DSP core with zero JUCE dependency.
 add_library(subtria_dsp STATIC
     src/dsp/DelayLine.h
+    src/dsp/FactoryPresets.h
+    src/dsp/Filters.h
     src/dsp/Meter.h
     src/dsp/Parameters.h
+    src/dsp/PreampStage.h
     src/dsp/ProcessorCore.cpp
     src/dsp/ProcessorCore.h
     src/dsp/SmoothedValue.h

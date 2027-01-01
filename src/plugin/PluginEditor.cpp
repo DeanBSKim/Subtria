@@ -17,10 +17,12 @@ constexpr float kClipThresholdDb = -0.1f;
 
 const juce::Colour kBgColour(0xff14161a);
 const juce::Colour kPanelColour(0xff1d2128);
+const juce::Colour kHeaderColour(0xff181b21);
 const juce::Colour kBorderColour(0xff2f3540);
 const juce::Colour kTextColour(0xffedf0f5);
 const juce::Colour kMutedTextColour(0xff9aa3b2);
 const juce::Colour kAccentColour(0xff4da3ff);
+const juce::Colour kModifiedColour(0xfff0b441);
 const juce::Colour kBypassActiveColour(0xffd96b43);
 const juce::Colour kMeterSafeColour(0xff3bc27a);
 const juce::Colour kMeterHotColour(0xfff0b441);
@@ -31,17 +33,17 @@ float dbToNormalized(float db) noexcept
     return std::clamp((db - kMeterFloorDb) / (kMeterCeilDb - kMeterFloorDb), 0.0f, 1.0f);
 }
 
-void configureRotarySlider(juce::Slider& slider)
+void drawPanel(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title)
 {
-    slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 96, 24);
-    slider.setDoubleClickReturnValue(true, static_cast<double>(dsp::kDefaultGainDb));
-    slider.setColour(juce::Slider::rotarySliderFillColourId, kAccentColour);
-    slider.setColour(juce::Slider::rotarySliderOutlineColourId, kBorderColour);
-    slider.setColour(juce::Slider::thumbColourId, kTextColour);
-    slider.setColour(juce::Slider::textBoxTextColourId, kTextColour);
-    slider.setColour(juce::Slider::textBoxBackgroundColourId, kPanelColour);
-    slider.setColour(juce::Slider::textBoxOutlineColourId, kBorderColour);
+    const auto f = area.toFloat();
+    g.setColour(kPanelColour);
+    g.fillRoundedRectangle(f, 6.0f);
+    g.setColour(kBorderColour);
+    g.drawRoundedRectangle(f.reduced(0.5f), 6.0f, 1.0f);
+
+    g.setColour(kMutedTextColour);
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawFittedText(title, area.reduced(8, 5).removeFromTop(16), juce::Justification::centredLeft, 1);
 }
 
 } // namespace
@@ -74,20 +76,20 @@ void LevelMeterComponent::updateLevels(int activeChannels, float leftLinear, flo
 void LevelMeterComponent::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    g.setColour(kPanelColour);
-    g.fillRoundedRectangle(bounds, 6.0f);
+    g.setColour(kHeaderColour);
+    g.fillRoundedRectangle(bounds, 5.0f);
     g.setColour(kBorderColour);
-    g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
+    g.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.0f);
 
     g.setColour(kMutedTextColour);
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-    g.drawFittedText(title_, getLocalBounds().removeFromTop(20), juce::Justification::centred, 1);
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    g.drawFittedText(title_, getLocalBounds().removeFromTop(18), juce::Justification::centred, 1);
 
-    const auto meterArea = getLocalBounds().reduced(10, 24).withTrimmedBottom(2);
+    const auto meterArea = getLocalBounds().reduced(8, 20).withTrimmedBottom(2);
     const int numBars = std::clamp(activeChannels_, 1, 2);
     const int gap = 4;
-    const int barWidth = (numBars == 1) ? std::min(22, meterArea.getWidth())
-                                        : std::max(6, (meterArea.getWidth() - gap) / 2);
+    const int barWidth = (numBars == 1) ? std::min(18, meterArea.getWidth())
+                                        : std::max(5, (meterArea.getWidth() - gap) / 2);
     const int totalBarsWidth = numBars * barWidth + (numBars - 1) * gap;
     const int startX = meterArea.getX() + (meterArea.getWidth() - totalBarsWidth) / 2;
 
@@ -126,26 +128,74 @@ void LevelMeterComponent::paint(juce::Graphics& g)
                                   ? juce::String("-inf")
                                   : (juce::String(maxDb, 1) + " dB");
     g.setColour(kTextColour);
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::plain)));
-    g.drawFittedText(dbText, getLocalBounds().removeFromBottom(20), juce::Justification::centred, 1);
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::plain)));
+    g.drawFittedText(dbText, getLocalBounds().removeFromBottom(18), juce::Justification::centred, 1);
+}
+
+void SubtriaAudioProcessorEditor::initRotaryControl(RotaryControl& ctrl,
+                                                    const char* labelText,
+                                                    const char* paramId,
+                                                    double defaultValue,
+                                                    bool compact)
+{
+    ctrl.label.setText(labelText, juce::dontSendNotification);
+    ctrl.label.setFont(juce::Font(juce::FontOptions(compact ? 9.5f : 10.0f, juce::Font::bold)));
+    ctrl.label.setJustificationType(juce::Justification::centred);
+    ctrl.label.setColour(juce::Label::textColourId, kMutedTextColour);
+    addAndMakeVisible(ctrl.label);
+
+    ctrl.slider.setSliderStyle(compact ? juce::Slider::LinearHorizontal
+                                       : juce::Slider::RotaryHorizontalVerticalDrag);
+    ctrl.slider.setTextBoxStyle(compact ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow,
+                                false,
+                                compact ? 54 : 60,
+                                18);
+    ctrl.slider.setDoubleClickReturnValue(true, defaultValue);
+    ctrl.slider.setColour(juce::Slider::rotarySliderFillColourId, kAccentColour);
+    ctrl.slider.setColour(juce::Slider::rotarySliderOutlineColourId, kBorderColour);
+    ctrl.slider.setColour(juce::Slider::trackColourId, kAccentColour);
+    ctrl.slider.setColour(juce::Slider::backgroundColourId, kBgColour);
+    ctrl.slider.setColour(juce::Slider::thumbColourId, kTextColour);
+    ctrl.slider.setColour(juce::Slider::textBoxTextColourId, kTextColour);
+    ctrl.slider.setColour(juce::Slider::textBoxBackgroundColourId, kHeaderColour);
+    ctrl.slider.setColour(juce::Slider::textBoxOutlineColourId, kBorderColour);
+    addAndMakeVisible(ctrl.slider);
+
+    ctrl.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor_.getValueTreeState(), paramId, ctrl.slider);
 }
 
 SubtriaAudioProcessorEditor::SubtriaAudioProcessorEditor(SubtriaAudioProcessor& proc)
     : AudioProcessorEditor(&proc),
-      processor_(proc),
-      inputTrimAttachment_(proc.getValueTreeState(), dsp::kInputTrimParamId, inputTrimSlider_),
-      outputAttachment_(proc.getValueTreeState(), dsp::kOutputParamId, outputSlider_),
-      bypassAttachment_(proc.getValueTreeState(), dsp::kBypassParamId, bypassButton_)
+      processor_(proc)
 {
     titleLabel_.setText("SUBTRIA", juce::dontSendNotification);
     titleLabel_.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
     titleLabel_.setColour(juce::Label::textColourId, kTextColour);
     addAndMakeVisible(titleLabel_);
 
-    stageLabel_.setText("Stage 1 - Linear Path", juce::dontSendNotification);
-    stageLabel_.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::plain)));
-    stageLabel_.setColour(juce::Label::textColourId, kMutedTextColour);
-    addAndMakeVisible(stageLabel_);
+    for (int i = 0; i < processor_.getNumFactoryPresets(); ++i)
+        presetCombo_.addItem(processor_.getFactoryPresetName(i), i + 1);
+    presetCombo_.setTextWhenNothingSelected("User Tone");
+    presetCombo_.onChange = [this]()
+    {
+        const int selectedId = presetCombo_.getSelectedId();
+        if (selectedId >= 1)
+            processor_.selectFactoryPreset(selectedId - 1);
+    };
+    addAndMakeVisible(presetCombo_);
+
+    initButton_.onClick = [this]()
+    {
+        processor_.selectFactoryPreset(static_cast<int>(dsp::kInitPresetIndex));
+    };
+    addAndMakeVisible(initButton_);
+
+    modifiedBadge_.setText("*", juce::dontSendNotification);
+    modifiedBadge_.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
+    modifiedBadge_.setJustificationType(juce::Justification::centred);
+    modifiedBadge_.setColour(juce::Label::textColourId, kModifiedColour);
+    addAndMakeVisible(modifiedBadge_);
 
     bypassButton_.setButtonText("BYPASS");
     bypassButton_.setClickingTogglesState(true);
@@ -153,26 +203,53 @@ SubtriaAudioProcessorEditor::SubtriaAudioProcessorEditor(SubtriaAudioProcessor& 
     bypassButton_.setColour(juce::ToggleButton::tickColourId, kBypassActiveColour);
     bypassButton_.setColour(juce::ToggleButton::tickDisabledColourId, kBorderColour);
     addAndMakeVisible(bypassButton_);
+    bypassAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor_.getValueTreeState(), dsp::kBypassParamId, bypassButton_);
 
-    inputLabel_.setText("INPUT TRIM", juce::dontSendNotification);
-    inputLabel_.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    inputLabel_.setJustificationType(juce::Justification::centred);
-    inputLabel_.setColour(juce::Label::textColourId, kMutedTextColour);
-    addAndMakeVisible(inputLabel_);
-
-    configureRotarySlider(inputTrimSlider_);
-    addAndMakeVisible(inputTrimSlider_);
-
-    outputLabel_.setText("OUTPUT", juce::dontSendNotification);
-    outputLabel_.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    outputLabel_.setJustificationType(juce::Justification::centred);
-    outputLabel_.setColour(juce::Label::textColourId, kMutedTextColour);
-    addAndMakeVisible(outputLabel_);
-
-    configureRotarySlider(outputSlider_);
-    addAndMakeVisible(outputSlider_);
-
+    // Input Scope
+    initRotaryControl(inputTrimCtrl_, "TRIM", dsp::kInputTrimParamId, dsp::kDefaultGainDb);
     addAndMakeVisible(inputMeter_);
+
+    // Tone Scope
+    preampSectionLabel_.setText("PREAMP", juce::dontSendNotification);
+    preampSectionLabel_.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    preampSectionLabel_.setColour(juce::Label::textColourId, kAccentColour);
+    addAndMakeVisible(preampSectionLabel_);
+
+    eqSectionLabel_.setText("TONE EQ & PRESET LEVEL", juce::dontSendNotification);
+    eqSectionLabel_.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    eqSectionLabel_.setColour(juce::Label::textColourId, kAccentColour);
+    addAndMakeVisible(eqSectionLabel_);
+
+    initRotaryControl(driveCtrl_, "DRIVE", dsp::kPreampDriveParamId, dsp::kDefaultUnit);
+    initRotaryControl(blendCtrl_, "BLEND", dsp::kPreampBlendParamId, dsp::kDefaultUnit);
+    initRotaryControl(punchCtrl_, "PUNCH", dsp::kPreampPunchParamId, dsp::kDefaultUnit);
+    initRotaryControl(harmonicsCtrl_, "HARM", dsp::kPreampHarmonicsParamId, dsp::kDefaultUnit);
+    initRotaryControl(touchCtrl_, "TOUCH", dsp::kPreampTouchParamId, dsp::kDefaultUnit);
+    initRotaryControl(lowProtectCtrl_, "LOW PROT", dsp::kPreampLowProtectHzParamId, dsp::kDefaultLowProtectHz);
+
+    initRotaryControl(bassCtrl_, "BASS", dsp::kEqBassDbParamId, dsp::kDefaultEqDb);
+    initRotaryControl(contourCtrl_, "CONTOUR", dsp::kEqContourDbParamId, dsp::kDefaultEqDb);
+    initRotaryControl(trebleCtrl_, "TREBLE", dsp::kEqTrebleDbParamId, dsp::kDefaultEqDb);
+    initRotaryControl(midFreqCtrl_, "MID FREQ", dsp::kEqMidFreqHzParamId, dsp::kDefaultMidFreqHz);
+    initRotaryControl(midQCtrl_, "MID Q", dsp::kEqMidQParamId, dsp::kDefaultMidQ);
+    initRotaryControl(presetLevelCtrl_, "PRESET LVL", dsp::kPresetLevelDbParamId, dsp::kDefaultPresetLevelDb);
+
+    // Global / Output Scope
+    globalEqToggle_.setButtonText("GLOBAL EQ");
+    globalEqToggle_.setClickingTogglesState(true);
+    globalEqToggle_.setColour(juce::ToggleButton::textColourId, kTextColour);
+    globalEqToggle_.setColour(juce::ToggleButton::tickColourId, kAccentColour);
+    addAndMakeVisible(globalEqToggle_);
+    globalEqAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor_.getValueTreeState(), dsp::kGlobalEqEnabledParamId, globalEqToggle_);
+
+    initRotaryControl(globalLowCutCtrl_, "HPF", dsp::kGlobalLowCutHzParamId, dsp::kDefaultGlobalLowCutHz, true);
+    initRotaryControl(globalLowFreqCtrl_, "LOW HZ", dsp::kGlobalEqLowFreqHzParamId, dsp::kDefaultGlobalLowFreqHz, true);
+    initRotaryControl(globalLowDbCtrl_, "LOW DB", dsp::kGlobalEqLowDbParamId, dsp::kDefaultEqDb, true);
+    initRotaryControl(globalHighFreqCtrl_, "HI HZ", dsp::kGlobalEqHighFreqHzParamId, dsp::kDefaultGlobalHighFreqHz, true);
+    initRotaryControl(globalHighDbCtrl_, "HI DB", dsp::kGlobalEqHighDbParamId, dsp::kDefaultEqDb, true);
+    initRotaryControl(outputCtrl_, "MASTER", dsp::kOutputParamId, dsp::kDefaultGainDb);
     addAndMakeVisible(outputMeter_);
 
     statusLabel_.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::plain)));
@@ -180,7 +257,7 @@ SubtriaAudioProcessorEditor::SubtriaAudioProcessorEditor(SubtriaAudioProcessor& 
     statusLabel_.setColour(juce::Label::textColourId, kMutedTextColour);
     addAndMakeVisible(statusLabel_);
 
-    setSize(480, 270);
+    setSize(760, 466);
     timerCallback();
     startTimerHz(30);
 }
@@ -195,46 +272,107 @@ void SubtriaAudioProcessorEditor::paint(juce::Graphics& g)
     g.fillAll(kBgColour);
 
     auto headerRect = getLocalBounds().removeFromTop(48).toFloat();
-    g.setColour(kPanelColour);
+    g.setColour(kHeaderColour);
     g.fillRect(headerRect);
     g.setColour(kBorderColour);
     g.drawLine(0.0f, headerRect.getBottom(), headerRect.getRight(), headerRect.getBottom(), 1.0f);
 
     auto footerRect = getLocalBounds().removeFromBottom(28).toFloat();
-    g.setColour(kPanelColour);
+    g.setColour(kHeaderColour);
     g.fillRect(footerRect);
     g.setColour(kBorderColour);
     g.drawLine(0.0f, footerRect.getY(), footerRect.getRight(), footerRect.getY(), 1.0f);
+
+    auto body = getLocalBounds().withTrimmedTop(48).withTrimmedBottom(28).reduced(12, 10);
+    auto inputPanel = body.removeFromLeft(126);
+    body.removeFromLeft(10);
+    auto globalPanel = body.removeFromRight(172);
+    body.removeFromRight(10);
+    auto tonePanel = body;
+
+    drawPanel(g, inputPanel, "INPUT (KEPT)");
+    drawPanel(g, tonePanel, "TONE PRESET (SWITCHED)");
+    drawPanel(g, globalPanel, "GLOBAL / OUTPUT (KEPT)");
 }
 
 void SubtriaAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds();
 
-    auto header = bounds.removeFromTop(48).reduced(16, 8);
-    bypassButton_.setBounds(header.removeFromRight(92));
-    titleLabel_.setBounds(header.removeFromLeft(110));
-    stageLabel_.setBounds(header.reduced(4, 0));
+    auto header = bounds.removeFromTop(48).reduced(14, 9);
+    titleLabel_.setBounds(header.removeFromLeft(106));
+    presetCombo_.setBounds(header.removeFromLeft(140));
+    header.removeFromLeft(8);
+    initButton_.setBounds(header.removeFromLeft(52));
+    modifiedBadge_.setBounds(header.removeFromLeft(22));
+    bypassButton_.setBounds(header.removeFromRight(90));
 
     auto footer = bounds.removeFromBottom(28).reduced(12, 4);
     statusLabel_.setBounds(footer);
 
-    auto content = bounds.reduced(18, 14);
-    auto leftColumn = content.removeFromLeft(130);
-    auto rightColumn = content.removeFromRight(130);
-    auto centerArea = content.reduced(14, 0);
+    auto body = bounds.reduced(12, 10);
+    auto inputPanel = body.removeFromLeft(126).reduced(10, 26);
+    body.removeFromLeft(10);
+    auto globalPanel = body.removeFromRight(172).reduced(10, 26);
+    body.removeFromRight(10);
+    auto tonePanel = body.reduced(10, 26);
 
-    inputLabel_.setBounds(leftColumn.removeFromTop(20));
-    inputTrimSlider_.setBounds(leftColumn);
+    auto placeRotary = [](RotaryControl& ctrl, juce::Rectangle<int> cell)
+    {
+        ctrl.label.setBounds(cell.removeFromTop(16));
+        ctrl.slider.setBounds(cell);
+    };
 
-    outputLabel_.setBounds(rightColumn.removeFromTop(20));
-    outputSlider_.setBounds(rightColumn);
+    auto placeCompact = [](RotaryControl& ctrl, juce::Rectangle<int> row)
+    {
+        ctrl.label.setBounds(row.removeFromLeft(46));
+        ctrl.slider.setBounds(row);
+    };
 
-    const int meterGap = 12;
-    const int meterWidth = (centerArea.getWidth() - meterGap) / 2;
-    inputMeter_.setBounds(centerArea.removeFromLeft(meterWidth));
-    centerArea.removeFromLeft(meterGap);
-    outputMeter_.setBounds(centerArea);
+    // Input Scope
+    placeRotary(inputTrimCtrl_, inputPanel.removeFromTop(120));
+    inputPanel.removeFromTop(10);
+    inputMeter_.setBounds(inputPanel);
+
+    // Tone Scope (2 rows x 6 rotary controls)
+    preampSectionLabel_.setBounds(tonePanel.removeFromTop(18));
+    auto row1 = tonePanel.removeFromTop(126);
+    tonePanel.removeFromTop(10);
+    eqSectionLabel_.setBounds(tonePanel.removeFromTop(18));
+    auto row2 = tonePanel.removeFromTop(126);
+
+    const std::array<RotaryControl*, 6> topRow{
+        &driveCtrl_, &blendCtrl_, &punchCtrl_, &harmonicsCtrl_, &touchCtrl_, &lowProtectCtrl_
+    };
+    const std::array<RotaryControl*, 6> bottomRow{
+        &bassCtrl_, &contourCtrl_, &trebleCtrl_, &midFreqCtrl_, &midQCtrl_, &presetLevelCtrl_
+    };
+    const int colWidth = tonePanel.getWidth() / 6;
+    for (int i = 0; i < 6; ++i)
+    {
+        placeRotary(*topRow[static_cast<std::size_t>(i)], row1.removeFromLeft(colWidth).reduced(2, 0));
+        placeRotary(*bottomRow[static_cast<std::size_t>(i)], row2.removeFromLeft(colWidth).reduced(2, 0));
+    }
+
+    // Global / Output Scope
+    globalEqToggle_.setBounds(globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(4);
+    placeCompact(globalLowCutCtrl_, globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(4);
+    placeCompact(globalLowFreqCtrl_, globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(4);
+    placeCompact(globalLowDbCtrl_, globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(4);
+    placeCompact(globalHighFreqCtrl_, globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(4);
+    placeCompact(globalHighDbCtrl_, globalPanel.removeFromTop(24));
+    globalPanel.removeFromTop(10);
+
+    auto bottomGlobal = globalPanel;
+    auto meterCol = bottomGlobal.removeFromRight(62);
+    bottomGlobal.removeFromRight(6);
+    placeRotary(outputCtrl_, bottomGlobal);
+    outputMeter_.setBounds(meterCol);
 }
 
 void SubtriaAudioProcessorEditor::timerCallback()
@@ -247,6 +385,13 @@ void SubtriaAudioProcessorEditor::timerCallback()
 
     inputMeter_.updateLevels(channels, inL, inR);
     outputMeter_.updateLevels(channels, outL, outR);
+
+    const int presetIdx = processor_.getPublishedPresetIndex();
+    const int targetComboId = (presetIdx >= 0) ? (presetIdx + 1) : 0;
+    if (presetCombo_.getSelectedId() != targetComboId)
+        presetCombo_.setSelectedId(targetComboId, juce::dontSendNotification);
+
+    modifiedBadge_.setVisible(processor_.isActivePresetModified());
 
     const juce::String chText = (channels == 1) ? "Mono" : "Stereo";
     const double srKhz = processor_.getPublishedSampleRate() * 0.001;

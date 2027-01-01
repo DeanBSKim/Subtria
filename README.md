@@ -5,22 +5,31 @@
 연주 강도에 따라 배음이 살아나고 저역의 중심이 유지되는 베이스 프로세서를 만든다.
 첫 대상은 Windows REAPER에서 사용하는 단일 VST3 플러그인이다. AU는 이후에 검토한다.
 
-- [Subtria Specification v2.0](docs/SPEC.md)에서 제품 범위와 첫 구현 단위를 확인한다.
+- [Subtria Specification v2.0](docs/SPEC.md)에서 제품 범위와 프리셋·공연장 보정 구조를 확인한다.
 - [검증 계획](docs/VERIFICATION.md)에서 재현 절차, 청음 실험과 기록 양식을 확인한다.
 - [작업 지침](AGENTS.md)에서 구현과 검토의 역할을 확인한다.
-- [1단계 Linux 검증 기록](docs/verification/stage1-linux.md)에서 최신 오프라인 빌드·테스트 결과를 확인한다.
+- [1단계 Linux 검증 기록](docs/verification/stage1-linux.md) 및 [리뷰 수정·2A단계 Linux 검증 기록](docs/verification/stage2a-linux.md)에서 오프라인 빌드·테스트 결과를 확인한다.
 
-## 현재 구현 상태 (1단계)
+## 현재 구현 상태 (1단계 리뷰 수정 + 2A단계)
 
 **구현 완료 (Linux 오프라인 검증 통과)**
-- JUCE 의존성이 없는 순수 C++20 DSP 코어(`src/dsp/`): `Input Trim`(`-24..+24 dB`), `Output`(`-24..+24 dB`), 지연 보정·클릭 방지 전체 `Bypass`, 블록 크기 불변 선형 스무딩, NaN/Inf/서브노멀 차단, 락프리 포스트 트림 입력·출력 피크 미터.
-- 단일 VST3 플러그인(`src/plugin/`): JUCE `9.0.7`(CMake `FetchContent`, 저장소 미포함), `Mono→Mono` 및 `Stereo→Stereo` 구성 지원, VST3 `kIsBypass` 연동(`getBypassParameter()`), 버전 관리 및 값 검증이 포함된 XML 상태 저장/복원, 30 Hz UI 전용 미터를 갖춘 최소 에디터.
-- 오프라인 테스트(`tests/`): 순수 DSP 테스트 12건(`subtria_dsp_tests`) 및 헤드리스 JUCE 플러그인 테스트 8건(`subtria_plugin_tests`).
+- **1단계 리뷰 4개 결함 수정** (커밋 `a69c057`):
+  1. `Input Trim` / `Preset Level` / `Output` 게인을 dB 도메인 `double` 정밀도로 스무딩하여 반대 방향 전환 중 출력 급증 제거 (`0.000e+00` 오차).
+  2. `SubtriaState`의 `schemaVersion`, 필수 파라미터, 유한성·범위를 전체 검증해 손상/미래 버전 시 기존 상태를 100% 보존.
+  3. 비블로킹 `TripleBuffer` + 에폭 가드 및 `audioStartedSincePrepare_` 기반으로 초기 복원(샘플 0 즉시 적용)과 실시간 전환(무결 스냅샷 + 스무딩) 분리.
+  4. UI 타이머가 `ProcessorCore` 일반 필드 대신 `prepareToPlay()`가 게시하는 원자적 상태(`sampleRate`, `channelCount`, `latency`)만 읽도록 분리.
+- **2A단계 공통 프리앰프·EQ 및 상태 분리** (`src/dsp/`, `src/plugin/`):
+  - 프리셋 이름 분기가 없는 공통 파라미터 기반 프리앰프(`PreampStage`: 동적 `Punch`, 터치 반응형 포화, 1차 TPT 상보 분할 기반 저역 보호 + `Blend`, 비선형 잔차 전용 5 Hz DC 블로커)와 `Tone EQ`(`Bass`, `Contour`, `Treble`, `Mid Freq`, `Mid Q`), `Preset Level`(`preset_level_db`), `Global EQ`(기본 Off/Flat, 독립 보정).
+  - 4범위 상태 분리: **Input**(`input_trim_db`), **Tone/Preset**(`preamp_*`, `eq_*`, `preset_level_db`), **Global/Output**(`global_*`, `output_db`), **Instance**(`bypass`). 기존 v1 파라미터 ID 3개와 `SubtriaState` v1→v2 중립 이관 호환성 유지.
+  - 읽기 전용 공장 프리셋 레지스트리(`src/dsp/FactoryPresets.h`): **`Init`** 및 **`Silk`** 등록 (`Grain`, `Wood`는 향후 동일 엔진의 데이터 프리셋으로 추가 예정).
+  - 음색 전용 내부 프리셋 XML(`SubtriaTonePreset` v1) 직렬화/역직렬화: 외부 파일에 입력/출력/보정/Bypass가 섞여 있어도 무시하고 음색 값만 엄격 검증.
+  - 3영역(`INPUT` | `TONE PRESET` | `GLOBAL / OUTPUT`) 최소 에디터 UI(`760×466`), 공장 프리셋 선택기, `Init` 버튼, 음색 범위 전용 수정 표시(`*`), 30 Hz 원자적 피크 미터.
+- **오프라인 테스트**: `subtria_dsp_tests` 20건, `subtria_plugin_tests` 15건(`dsp-only`, `linux-release`, `linux-debug` 경고 0건 통과).
 
 **미실행 / 남은 목표**
-- Windows REAPER 실제 로드·재생·재열기·자동화·인스턴스 2개·GUI 개폐 및 Scarlett Solo 4세대(ASIO) 실연주 검증은 Windows 환경이 없어 미실행 상태다.
-- Silk 프리앰프, Drive/Blend, EQ(2단계), 컴프레서(3단계), 추가 음색/그래프/Inspector/프리셋(4단계)은 아직 구현하지 않았다.
-- 바이너리 재배포 전에 JUCE `9.0.7`의 별도 라이선스(EULA)가 Subtria 배포 조건과 맞는지 최종 확인해야 한다.
+- Windows MSVC 빌드, Windows REAPER 로드·재생·재열기·자동화·인스턴스 2개·GUI 개폐, Scarlett Solo 4세대(ASIO) 실연주 및 Silk 청음 평가는 미실행 상태다.
+- 사용자 프리셋 로컬 파일 저장/브라우저(2B단계), 컴프레서(3단계), Grain·Wood 튜닝·그래프 편집·Inspector(4단계)는 아직 구현하지 않았다.
+- 바이너리 재배포 전에 JUCE `9.0.7`의 별도 라이선스(EULA)가 Subtria 배포 조건(`LICENSE.md`)과 맞는지 최종 확인해야 한다.
 
 ## 빌드 및 테스트
 
