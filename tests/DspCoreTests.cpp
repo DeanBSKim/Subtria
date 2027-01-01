@@ -596,6 +596,70 @@ void test_meter_post_trim_and_output_readings(TestContext& ctx)
               << " meter_out_L=" << outPeakDbL << "dBFS\n";
 }
 
+void test_opposite_gain_transition_unity_invariance(TestContext& ctx)
+{
+    const float minus18 = dbToLinDouble(-18.0);
+    const std::vector<int> variablePattern{1, 31, 64, 17, 127, 33, 512, 7};
+    float worstErr = 0.0f;
+
+    for (double sr : kSampleRates)
+    {
+        for (float g : {6.0f, 12.0f, 24.0f})
+        {
+            for (int numChannels : {1, 2})
+            {
+                const std::size_t blockLen = 512u;
+                const std::size_t settleLen = static_cast<std::size_t>(std::ceil(sr * 0.04));
+                const std::size_t totalLen = blockLen + settleLen;
+
+                // Fixed DC amplitude 10^(-18/20) matches STAGE1_REVIEW.md reproduction exactly.
+                std::vector<std::vector<float>> ref(static_cast<std::size_t>(numChannels),
+                                                    std::vector<float>(totalLen, minus18));
+                auto io = ref;
+
+                ProcessorCore core;
+                core.prepare(ProcessSpec{sr, 512, numChannels});
+                core.setParameters(Parameters{g, -g, false}, true);
+
+                // First block steady state (+g, -g)
+                std::vector<float*> ptrs(static_cast<std::size_t>(numChannels), nullptr);
+                for (int ch = 0; ch < numChannels; ++ch)
+                    ptrs[static_cast<std::size_t>(ch)] = io[static_cast<std::size_t>(ch)].data();
+                core.process(ptrs.data(), numChannels, static_cast<int>(blockLen));
+
+                // Flip simultaneously to (-g, +g) with smoothing active across variable block sizes.
+                const Parameters flipped{-g, g, false};
+                core.setParameters(flipped, false);
+
+                int offset = static_cast<int>(blockLen);
+                std::size_t patIdx = 0u;
+                while (offset < static_cast<int>(totalLen))
+                {
+                    const int n = std::min(variablePattern[patIdx % variablePattern.size()],
+                                           static_cast<int>(totalLen) - offset);
+                    ++patIdx;
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        ptrs[static_cast<std::size_t>(ch)] = io[static_cast<std::size_t>(ch)].data() + offset;
+
+                    core.setParameters(flipped, false);
+                    core.process(ptrs.data(), numChannels, n);
+                    offset += n;
+                }
+
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    const float err = maxAbsDiff(ref[static_cast<std::size_t>(ch)], io[static_cast<std::size_t>(ch)]);
+                    worstErr = std::max(worstErr, err);
+                    SUBTRIA_EXPECT(ctx, err <= 1.0e-6f);
+                }
+            }
+        }
+    }
+
+    std::cout << std::scientific << std::setprecision(3)
+              << "  opposite_gain_max_abs_err=" << worstErr << std::defaultfloat << "\n";
+}
+
 } // namespace
 
 int main()
@@ -613,5 +677,6 @@ int main()
     ctx.run("test_nan_inf_sanitization_and_recovery", test_nan_inf_sanitization_and_recovery);
     ctx.run("test_sample_rate_change_and_reset_recovery", test_sample_rate_change_and_reset_recovery);
     ctx.run("test_meter_post_trim_and_output_readings", test_meter_post_trim_and_output_readings);
+    ctx.run("test_opposite_gain_transition_unity_invariance", test_opposite_gain_transition_unity_invariance);
     return ctx.finish("subtria_dsp_tests");
 }

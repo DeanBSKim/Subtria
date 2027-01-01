@@ -1,10 +1,13 @@
 #pragma once
 
 #include "dsp/ProcessorCore.h"
+#include "dsp/TripleBuffer.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
+#include <cstdint>
+#include <mutex>
 
 namespace subtria::plugin
 {
@@ -50,11 +53,20 @@ public:
     juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return apvts_; }
     float consumeInputPeakLinear(int channel) noexcept { return core_.consumeInputPeakLinear(channel); }
     float consumeOutputPeakLinear(int channel) noexcept { return core_.consumeOutputPeakLinear(channel); }
-    double getActiveSampleRate() const noexcept { return core_.getSampleRate(); }
-    int getActiveChannelCount() const noexcept { return core_.getNumChannels(); }
+
+    double getPublishedSampleRate() const noexcept { return publishedSampleRate_.load(std::memory_order_acquire); }
+    int getPublishedChannelCount() const noexcept { return publishedChannelCount_.load(std::memory_order_acquire); }
+    int getPublishedLatencySamples() const noexcept { return publishedLatencySamples_.load(std::memory_order_acquire); }
 
 private:
+    struct PublishedBundle
+    {
+        dsp::Parameters params{};
+        bool snapImmediately = false;
+    };
+
     dsp::Parameters readParametersFromApvts() const noexcept;
+    dsp::Parameters acquireAudioParameters(bool& snapOut) noexcept;
     void runAudioBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages, bool forceBypass);
 
     juce::AudioProcessorValueTreeState apvts_;
@@ -63,8 +75,19 @@ private:
     std::atomic<float>* bypassRawParam_ = nullptr;
     juce::AudioParameterBool* bypassParam_ = nullptr;
 
+    // Non-audio bulk writers only; never locked from the audio thread.
+    std::mutex bulkWriteMutex_;
+    std::atomic<std::uint64_t> bulkEpoch_{0u};
+    dsp::TripleBuffer<PublishedBundle> bundleMailbox_;
+    dsp::Parameters lastCoherentParams_{};
+    std::atomic<bool> audioStartedSincePrepare_{false};
+
+    // Atomic UI status snapshots published by prepareToPlay().
+    std::atomic<double> publishedSampleRate_{48000.0};
+    std::atomic<int> publishedChannelCount_{2};
+    std::atomic<int> publishedLatencySamples_{0};
+
     dsp::ProcessorCore core_;
-    std::atomic<bool> pendingSnap_{true};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SubtriaAudioProcessor)
 };

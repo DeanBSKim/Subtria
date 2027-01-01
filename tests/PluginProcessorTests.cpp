@@ -9,11 +9,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace
@@ -300,47 +302,260 @@ void test_plugin_state_save_restore_roundtrip(TestContext& ctx)
 
 void test_plugin_state_corrupted_and_invalid_inputs(TestContext& ctx)
 {
+    constexpr double sr = 48000.0;
+    const float minus18 = dbToLinDouble(-18.0);
+
     SubtriaAudioProcessor proc;
+    SUBTRIA_EXPECT(ctx, proc.setBusesLayout(makeLayout(juce::AudioChannelSet::stereo(), juce::AudioChannelSet::stereo())));
     setParamNormalized(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId, 3.0f);
+    setParamNormalized(proc.getValueTreeState(), subtria::dsp::kOutputParamId, -12.0f);
+    setParamNormalized(proc.getValueTreeState(), subtria::dsp::kBypassParamId, 1.0f);
+    proc.prepareToPlay(sr, 256);
+
+    auto assertPreserved = [&]()
+    {
+        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId), 3.0f, 1.0e-4f);
+        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kOutputParamId), -12.0f, 1.0e-4f);
+        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kBypassParamId), 1.0f, 1.0e-4f);
+
+        std::vector<std::vector<float>> ref{
+            makeSine(512u, sr, 220.0, minus18),
+            makeSine(512u, sr, 220.0, minus18)
+        };
+        auto io = ref;
+        processBufferInBlocks(proc, io, 128);
+        SUBTRIA_EXPECT(ctx, maxAbsDiff(ref[0], io[0]) <= 1.0e-6f);
+        SUBTRIA_EXPECT(ctx, maxAbsDiff(ref[1], io[1]) <= 1.0e-6f);
+    };
+
+    auto injectXml = [&](const juce::XmlElement& elem)
+    {
+        juce::MemoryBlock blob;
+        juce::AudioProcessor::copyXmlToBinary(elem, blob);
+        proc.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        assertPreserved();
+    };
+
+    auto makeV1Xml = [&](const char* versionStr,
+                         const char* trimStr,
+                         const char* outStr,
+                         const char* bypassStr)
+    {
+        juce::XmlElement root(kStateRootTag);
+        if (versionStr != nullptr)
+            root.setAttribute("schemaVersion", versionStr);
+        if (trimStr != nullptr)
+        {
+            auto* e = root.createNewChildElement("PARAM");
+            e->setAttribute("id", subtria::dsp::kInputTrimParamId);
+            e->setAttribute("value", trimStr);
+        }
+        if (outStr != nullptr)
+        {
+            auto* e = root.createNewChildElement("PARAM");
+            e->setAttribute("id", subtria::dsp::kOutputParamId);
+            e->setAttribute("value", outStr);
+        }
+        if (bypassStr != nullptr)
+        {
+            auto* e = root.createNewChildElement("PARAM");
+            e->setAttribute("id", subtria::dsp::kBypassParamId);
+            e->setAttribute("value", bypassStr);
+        }
+        return root;
+    };
 
     proc.setStateInformation(nullptr, 0);
+    assertPreserved();
     proc.setStateInformation(nullptr, 16);
-    SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId), 3.0f, 1.0e-4f);
+    assertPreserved();
 
     const char garbage[] = "not-valid-xml-binary-blob";
     proc.setStateInformation(garbage, static_cast<int>(sizeof(garbage)));
-    SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId), 3.0f, 1.0e-4f);
+    assertPreserved();
 
-    // Wrong root tag must be rejected without modifying state.
-    {
-        juce::XmlElement wrong("WrongState");
-        juce::MemoryBlock blob;
-        juce::AudioProcessor::copyXmlToBinary(wrong, blob);
-        proc.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
-        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId), 3.0f, 1.0e-4f);
-    }
+    injectXml(juce::XmlElement("WrongState"));
+    injectXml(makeV1Xml(nullptr, "0.0", "0.0", "0.0"));
+    injectXml(makeV1Xml("0", "0.0", "0.0", "0.0"));
+    injectXml(makeV1Xml("99", "0.0", "0.0", "0.0"));
+    injectXml(makeV1Xml("abc", "0.0", "0.0", "0.0"));
+    injectXml(makeV1Xml("1.5", "0.0", "0.0", "0.0"));
+    injectXml(makeV1Xml("1", "NaN", "0.0", "0.0"));
+    injectXml(makeV1Xml("1", "Inf", "0.0", "0.0"));
+    injectXml(makeV1Xml("1", "0.0", "999.0", "0.0"));
+    injectXml(makeV1Xml("1", "0.0", "-25.0", "0.0"));
+    injectXml(makeV1Xml("1", "0.0", "0.0", "2.0"));
+    injectXml(makeV1Xml("1", "0.0", "0.0", nullptr));
+    injectXml(makeV1Xml("1", "0.0", nullptr, "0.0"));
+    injectXml(makeV1Xml("1", nullptr, "0.0", "0.0"));
+    injectXml(makeV1Xml("99", "NaN", "999.0", nullptr));
+}
 
-    // Valid tag with NaN, out-of-range gains, and missing bypass must sanitize cleanly.
+void test_plugin_valid_v1_state_restores_from_sample_zero(TestContext& ctx)
+{
+    constexpr double sr = 48000.0;
+    const float minus18 = dbToLinDouble(-18.0);
+    juce::MemoryBlock v1Blob;
     {
         juce::XmlElement root(kStateRootTag);
-        root.setAttribute("schemaVersion", 99);
+        root.setAttribute("schemaVersion", 1);
+        auto* t = root.createNewChildElement("PARAM");
+        t->setAttribute("id", subtria::dsp::kInputTrimParamId);
+        t->setAttribute("value", "3.0");
+        auto* o = root.createNewChildElement("PARAM");
+        o->setAttribute("id", subtria::dsp::kOutputParamId);
+        o->setAttribute("value", "-12.0");
+        auto* b = root.createNewChildElement("PARAM");
+        b->setAttribute("id", subtria::dsp::kBypassParamId);
+        b->setAttribute("value", "0.0");
+        juce::AudioProcessor::copyXmlToBinary(root, v1Blob);
+    }
 
-        auto* trimElem = root.createNewChildElement("PARAM");
-        trimElem->setAttribute("id", subtria::dsp::kInputTrimParamId);
-        trimElem->setAttribute("value", "NaN");
+    SubtriaAudioProcessor proc;
+    SUBTRIA_EXPECT(ctx, proc.setBusesLayout(makeLayout(juce::AudioChannelSet::stereo(), juce::AudioChannelSet::stereo())));
+    proc.prepareToPlay(sr, 256);
+    proc.setStateInformation(v1Blob.getData(), static_cast<int>(v1Blob.getSize()));
 
-        auto* outElem = root.createNewChildElement("PARAM");
-        outElem->setAttribute("id", subtria::dsp::kOutputParamId);
-        outElem->setAttribute("value", "999.0");
+    // First sample must already reflect +3 dB - 12 dB = -9 dB net (-18 -> -27 dBFS).
+    std::vector<std::vector<float>> io(2u, std::vector<float>(256u, minus18));
+    processBufferInBlocks(proc, io, 256);
+    const float expectedSample = dbToLinDouble(-27.0);
+    SUBTRIA_EXPECT_NEAR(ctx, io[0][0], expectedSample, 1.0e-5f);
+    SUBTRIA_EXPECT_NEAR(ctx, io[1][0], expectedSample, 1.0e-5f);
+}
 
+void test_plugin_realtime_state_switch_no_tearing_or_spike(TestContext& ctx)
+{
+    constexpr double sr = 48000.0;
+    const float minus18 = dbToLinDouble(-18.0);
+
+    auto makeBlob = [](double trimDb, double outDb, bool bypassed)
+    {
+        juce::XmlElement root(kStateRootTag);
+        root.setAttribute("schemaVersion", 1);
+        auto* t = root.createNewChildElement("PARAM");
+        t->setAttribute("id", subtria::dsp::kInputTrimParamId);
+        t->setAttribute("value", trimDb);
+        auto* o = root.createNewChildElement("PARAM");
+        o->setAttribute("id", subtria::dsp::kOutputParamId);
+        o->setAttribute("value", outDb);
+        auto* b = root.createNewChildElement("PARAM");
+        b->setAttribute("id", subtria::dsp::kBypassParamId);
+        b->setAttribute("value", bypassed ? 1.0 : 0.0);
         juce::MemoryBlock blob;
         juce::AudioProcessor::copyXmlToBinary(root, blob);
-        proc.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        return blob;
+    };
 
-        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kInputTrimParamId), 0.0f, 1.0e-4f);
-        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kOutputParamId), 24.0f, 1.0e-4f);
-        SUBTRIA_EXPECT_NEAR(ctx, getParamPlain(proc.getValueTreeState(), subtria::dsp::kBypassParamId), 0.0f, 1.0e-4f);
+    const auto blobA = makeBlob(12.0, -12.0, false);
+    const auto blobB = makeBlob(-12.0, 12.0, false);
+
+    SubtriaAudioProcessor proc;
+    SUBTRIA_EXPECT(ctx, proc.setBusesLayout(makeLayout(juce::AudioChannelSet::stereo(), juce::AudioChannelSet::stereo())));
+    proc.prepareToPlay(sr, 256);
+    proc.setStateInformation(blobA.getData(), static_cast<int>(blobA.getSize()));
+
+    // Sequential live switching between A (+12/-12) and B (-12/+12) across 20 blocks.
+    float worstErr = 0.0f;
+    for (int i = 0; i < 20; ++i)
+    {
+        std::vector<std::vector<float>> io(2u, std::vector<float>(256u, minus18));
+        processBufferInBlocks(proc, io, 256);
+        for (int ch = 0; ch < 2; ++ch)
+            for (float s : io[static_cast<std::size_t>(ch)])
+                worstErr = std::max(worstErr, std::abs(s - minus18));
+
+        const auto& next = (i % 2 == 0) ? blobB : blobA;
+        proc.setStateInformation(next.getData(), static_cast<int>(next.getSize()));
     }
+
+    // Concurrent stress: writer thread alternates A and B while audio thread runs continuously.
+    std::atomic<bool> stop{false};
+    std::thread writer([&]()
+    {
+        int count = 0;
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            const auto& blob = (count++ % 2 == 0) ? blobB : blobA;
+            proc.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        }
+    });
+
+    juce::AudioBuffer<float> block(2, 128);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 200; ++i)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < 128; ++n)
+                block.setSample(ch, n, minus18);
+
+        midi.clear();
+        proc.processBlock(block, midi);
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float* data = block.getReadPointer(ch);
+            for (int n = 0; n < 128; ++n)
+            {
+                SUBTRIA_EXPECT(ctx, std::isfinite(data[n]));
+                worstErr = std::max(worstErr, std::abs(data[n] - minus18));
+            }
+        }
+    }
+
+    stop.store(true, std::memory_order_relaxed);
+    writer.join();
+
+    SUBTRIA_EXPECT(ctx, worstErr <= 1.0e-5f);
+    std::cout << std::scientific << std::setprecision(3)
+              << "  concurrent_switch_max_err=" << worstErr << std::defaultfloat << "\n";
+}
+
+void test_plugin_concurrent_prepare_and_ui_status_reads(TestContext& ctx)
+{
+    SubtriaAudioProcessor proc;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> badRead{false};
+
+    std::thread uiReader([&]()
+    {
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            const double sr = proc.getPublishedSampleRate();
+            const int ch = proc.getPublishedChannelCount();
+            const int lat = proc.getPublishedLatencySamples();
+            const float inPeak = proc.consumeInputPeakLinear(0);
+            const float outPeak = proc.consumeOutputPeakLinear(0);
+
+            if (!(std::isfinite(sr) && sr >= 44100.0 && sr <= 96000.0)
+                || (ch != 1 && ch != 2)
+                || lat < 0
+                || !std::isfinite(inPeak)
+                || !std::isfinite(outPeak))
+            {
+                badRead.store(true, std::memory_order_relaxed);
+            }
+        }
+    });
+
+    for (int i = 0; i < 60; ++i)
+    {
+        const bool stereo = (i % 2 == 0);
+        const double sr = kSampleRates[static_cast<std::size_t>(i % 3)];
+        const auto chSet = stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
+        proc.setBusesLayout(makeLayout(chSet, chSet));
+        proc.prepareToPlay(sr, 256);
+
+        juce::AudioBuffer<float> buf(stereo ? 2 : 1, 64);
+        buf.clear();
+        juce::MidiBuffer midi;
+        proc.processBlock(buf, midi);
+    }
+
+    stop.store(true, std::memory_order_relaxed);
+    uiReader.join();
+
+    SUBTRIA_EXPECT(ctx, !badRead.load(std::memory_order_relaxed));
 }
 
 void test_plugin_multiple_instances_isolated(TestContext& ctx)
@@ -476,6 +691,9 @@ int main()
     ctx.run("test_plugin_bypass_and_processBlockBypassed", test_plugin_bypass_and_processBlockBypassed);
     ctx.run("test_plugin_state_save_restore_roundtrip", test_plugin_state_save_restore_roundtrip);
     ctx.run("test_plugin_state_corrupted_and_invalid_inputs", test_plugin_state_corrupted_and_invalid_inputs);
+    ctx.run("test_plugin_valid_v1_state_restores_from_sample_zero", test_plugin_valid_v1_state_restores_from_sample_zero);
+    ctx.run("test_plugin_realtime_state_switch_no_tearing_or_spike", test_plugin_realtime_state_switch_no_tearing_or_spike);
+    ctx.run("test_plugin_concurrent_prepare_and_ui_status_reads", test_plugin_concurrent_prepare_and_ui_status_reads);
     ctx.run("test_plugin_multiple_instances_isolated", test_plugin_multiple_instances_isolated);
     ctx.run("test_plugin_variable_blocks_and_sample_rate_switches", test_plugin_variable_blocks_and_sample_rate_switches);
     return ctx.finish("subtria_plugin_tests");

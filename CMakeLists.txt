@@ -20,6 +20,7 @@ add_library(subtria_dsp STATIC
     src/dsp/ProcessorCore.cpp
     src/dsp/ProcessorCore.h
     src/dsp/SmoothedValue.h
+    src/dsp/TripleBuffer.h
 )
 
 target_include_directories(subtria_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

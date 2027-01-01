@@ -23,6 +23,8 @@ SubtriaAudioProcessor::SubtriaAudioProcessor()
     jassert(outputParam_ != nullptr);
     jassert(bypassRawParam_ != nullptr);
     jassert(bypassParam_ != nullptr);
+
+    lastCoherentParams_ = readParametersFromApvts();
 }
 
 SubtriaAudioProcessor::~SubtriaAudioProcessor() = default;
@@ -79,9 +81,19 @@ void SubtriaAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 {
     const int channelCount = std::max(1, std::min(getTotalNumOutputChannels(), dsp::kMaxChannels));
     core_.prepare(dsp::ProcessSpec{sampleRate, samplesPerBlock, channelCount});
-    core_.setParameters(readParametersFromApvts(), true);
-    setLatencySamples(core_.getLatencySamples());
-    pendingSnap_.store(false, std::memory_order_release);
+
+    bool ignoredSnap = false;
+    const dsp::Parameters initialParams = acquireAudioParameters(ignoredSnap);
+    lastCoherentParams_ = initialParams;
+    core_.setParameters(initialParams, true);
+
+    const int latency = core_.getLatencySamples();
+    setLatencySamples(latency);
+
+    publishedSampleRate_.store(core_.getSampleRate(), std::memory_order_release);
+    publishedChannelCount_.store(core_.getNumChannels(), std::memory_order_release);
+    publishedLatencySamples_.store(latency, std::memory_order_release);
+    audioStartedSincePrepare_.store(false, std::memory_order_release);
 }
 
 void SubtriaAudioProcessor::releaseResources()
@@ -121,12 +133,52 @@ dsp::Parameters SubtriaAudioProcessor::readParametersFromApvts() const noexcept
     return params;
 }
 
+dsp::Parameters SubtriaAudioProcessor::acquireAudioParameters(bool& snapOut) noexcept
+{
+    PublishedBundle bundle{};
+    if (bundleMailbox_.consumeIfUpdated(bundle))
+    {
+        lastCoherentParams_ = bundle.params;
+        snapOut = bundle.snapImmediately;
+        return lastCoherentParams_;
+    }
+
+    const std::uint64_t e1 = bulkEpoch_.load(std::memory_order_acquire);
+    if ((e1 & 1u) != 0u)
+    {
+        snapOut = false;
+        return lastCoherentParams_;
+    }
+
+    const dsp::Parameters candidate = readParametersFromApvts();
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const std::uint64_t e2 = bulkEpoch_.load(std::memory_order_acquire);
+    if (e1 == e2)
+    {
+        lastCoherentParams_ = candidate;
+        snapOut = false;
+        return lastCoherentParams_;
+    }
+
+    if (bundleMailbox_.consumeIfUpdated(bundle))
+    {
+        lastCoherentParams_ = bundle.params;
+        snapOut = bundle.snapImmediately;
+        return lastCoherentParams_;
+    }
+
+    snapOut = false;
+    return lastCoherentParams_;
+}
+
 void SubtriaAudioProcessor::runAudioBlock(juce::AudioBuffer<float>& buffer,
                                           juce::MidiBuffer& midiMessages,
                                           bool forceBypass)
 {
     juce::ScopedNoDenormals noDenormals;
     midiMessages.clear();
+
+    audioStartedSincePrepare_.store(true, std::memory_order_release);
 
     const int numSamples = buffer.getNumSamples();
     const int totalNumInputChannels = getTotalNumInputChannels();
@@ -139,11 +191,11 @@ void SubtriaAudioProcessor::runAudioBlock(juce::AudioBuffer<float>& buffer,
     for (int ch = activeChannels; ch < buffer.getNumChannels(); ++ch)
         buffer.clear(ch, 0, numSamples);
 
-    dsp::Parameters params = readParametersFromApvts();
+    bool snap = false;
+    dsp::Parameters params = acquireAudioParameters(snap);
     if (forceBypass)
         params.bypass = true;
 
-    const bool snap = pendingSnap_.exchange(false, std::memory_order_acquire);
     core_.setParameters(params, snap);
     core_.process(buffer.getArrayOfWritePointers(), activeChannels, numSamples);
 }
@@ -170,13 +222,23 @@ juce::AudioProcessorEditor* SubtriaAudioProcessor::createEditor()
 
 void SubtriaAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    std::lock_guard<std::mutex> lock(bulkWriteMutex_);
     serializeState(apvts_, destData);
 }
 
 void SubtriaAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    if (deserializeState(apvts_, data, sizeInBytes))
-        pendingSnap_.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(bulkWriteMutex_);
+    bulkEpoch_.fetch_add(1u, std::memory_order_acq_rel);
+
+    dsp::Parameters restoredParams{};
+    if (deserializeState(apvts_, data, sizeInBytes, &restoredParams))
+    {
+        const bool snapImmediately = !audioStartedSincePrepare_.load(std::memory_order_acquire);
+        bundleMailbox_.publish(PublishedBundle{restoredParams, snapImmediately});
+    }
+
+    bulkEpoch_.fetch_add(1u, std::memory_order_release);
 }
 
 juce::AudioProcessorParameter* SubtriaAudioProcessor::getBypassParameter() const

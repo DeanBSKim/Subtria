@@ -39,9 +39,9 @@ void ProcessorCore::reset() noexcept
     inputMeter_.reset();
     outputMeter_.reset();
 
-    inputGainSmoother_.setCurrentAndTarget(dbToLinear(targetParams_.inputTrimDb));
-    outputGainSmoother_.setCurrentAndTarget(dbToLinear(targetParams_.outputDb));
-    bypassSmoother_.setCurrentAndTarget(targetParams_.bypass ? 1.0f : 0.0f);
+    inputGainSmoother_.setCurrentAndTargetDb(static_cast<double>(targetParams_.inputTrimDb));
+    outputGainSmoother_.setCurrentAndTargetDb(static_cast<double>(targetParams_.outputDb));
+    bypassSmoother_.setCurrentAndTarget(targetParams_.bypass ? 1.0 : 0.0);
 }
 
 void ProcessorCore::setParameters(const Parameters& params, bool snap) noexcept
@@ -50,20 +50,20 @@ void ProcessorCore::setParameters(const Parameters& params, bool snap) noexcept
     targetParams_.outputDb = sanitizeGainDb(params.outputDb);
     targetParams_.bypass = params.bypass;
 
-    const float targetInGain = dbToLinear(targetParams_.inputTrimDb);
-    const float targetOutGain = dbToLinear(targetParams_.outputDb);
-    const float targetBypass = targetParams_.bypass ? 1.0f : 0.0f;
+    const double targetInDb = static_cast<double>(targetParams_.inputTrimDb);
+    const double targetOutDb = static_cast<double>(targetParams_.outputDb);
+    const double targetBypass = targetParams_.bypass ? 1.0 : 0.0;
 
     if (snap)
     {
-        inputGainSmoother_.setCurrentAndTarget(targetInGain);
-        outputGainSmoother_.setCurrentAndTarget(targetOutGain);
+        inputGainSmoother_.setCurrentAndTargetDb(targetInDb);
+        outputGainSmoother_.setCurrentAndTargetDb(targetOutDb);
         bypassSmoother_.setCurrentAndTarget(targetBypass);
     }
     else
     {
-        inputGainSmoother_.setTarget(targetInGain);
-        outputGainSmoother_.setTarget(targetOutGain);
+        inputGainSmoother_.setTargetDb(targetInDb);
+        outputGainSmoother_.setTargetDb(targetOutDb);
         bypassSmoother_.setTarget(targetBypass);
     }
 }
@@ -83,9 +83,9 @@ void ProcessorCore::process(float* const* channels, int numChannels, int numSamp
 
     for (int n = 0; n < numSamples; ++n)
     {
-        const float inputGain = inputGainSmoother_.next();
-        const float outputGain = outputGainSmoother_.next();
-        const float bypassMix = bypassSmoother_.next();
+        const double inputGain = inputGainSmoother_.nextLinear();
+        const double outputGain = outputGainSmoother_.nextLinear();
+        const double bypassMix = bypassSmoother_.next();
 
         for (int ch = 0; ch < activeChannels; ++ch)
         {
@@ -93,30 +93,30 @@ void ProcessorCore::process(float* const* channels, int numChannels, int numSamp
             if (!channelValid[idx])
                 continue;
 
-            const float x = sanitizeSample(channels[ch][n]);
-            const float dry = dryDelay_[idx].processSample(x);
-            const float trimmed = sanitizeSample(x * inputGain);
+            const double x = static_cast<double>(sanitizeSample(channels[ch][n]));
+            const double dry = static_cast<double>(dryDelay_[idx].processSample(static_cast<float>(x)));
+            const double trimmed = sanitizeSampleDouble(x * inputGain);
 
-            const float inAbs = std::abs(trimmed);
+            const float inAbs = static_cast<float>(std::abs(trimmed));
             if (inAbs > blockPeakIn[idx])
                 blockPeakIn[idx] = inAbs;
 
-            const float wet = sanitizeSample(trimmed * outputGain);
-            float y = 0.0f;
-            if (bypassMix >= 1.0f)
+            const double wet = sanitizeSampleDouble(trimmed * outputGain);
+            double y = 0.0;
+            if (bypassMix >= 1.0)
                 y = dry;
-            else if (bypassMix <= 0.0f)
+            else if (bypassMix <= 0.0)
                 y = wet;
             else
                 y = wet + bypassMix * (dry - wet);
 
-            y = sanitizeSample(y);
+            const float yOut = sanitizeSample(static_cast<float>(y));
 
-            const float outAbs = std::abs(y);
+            const float outAbs = std::abs(yOut);
             if (outAbs > blockPeakOut[idx])
                 blockPeakOut[idx] = outAbs;
 
-            channels[ch][n] = y;
+            channels[ch][n] = yOut;
         }
     }
 

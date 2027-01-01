@@ -35,8 +35,8 @@ private:
     int latencySamples_ = 0;
 
     Parameters targetParams_{};
-    SmoothedValue inputGainSmoother_;
-    SmoothedValue outputGainSmoother_;
+    SmoothedDbGain inputGainSmoother_;
+    SmoothedDbGain outputGainSmoother_;
     SmoothedValue bypassSmoother_;
     std::array<DelayLine, static_cast<std::size_t>(kMaxChannels)> dryDelay_;
     Meter inputMeter_;

@@ -239,7 +239,7 @@ void SubtriaAudioProcessorEditor::resized()
 
 void SubtriaAudioProcessorEditor::timerCallback()
 {
-    const int channels = std::clamp(processor_.getActiveChannelCount(), 1, dsp::kMaxChannels);
+    const int channels = std::clamp(processor_.getPublishedChannelCount(), 1, dsp::kMaxChannels);
     const float inL = processor_.consumeInputPeakLinear(0);
     const float inR = (channels > 1) ? processor_.consumeInputPeakLinear(1) : inL;
     const float outL = processor_.consumeOutputPeakLinear(0);
@@ -249,8 +249,8 @@ void SubtriaAudioProcessorEditor::timerCallback()
     outputMeter_.updateLevels(channels, outL, outR);
 
     const juce::String chText = (channels == 1) ? "Mono" : "Stereo";
-    const double srKhz = processor_.getActiveSampleRate() * 0.001;
-    const int latency = processor_.getLatencySamples();
+    const double srKhz = processor_.getPublishedSampleRate() * 0.001;
+    const int latency = processor_.getPublishedLatencySamples();
     statusLabel_.setText(chText + " | " + juce::String(srKhz, 1) + " kHz | Latency: "
                              + juce::String(latency) + " smp",
                          juce::dontSendNotification);
