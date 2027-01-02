@@ -1,0 +1,9 @@
+build/
+out/
+.cache/
+_deps/
+*.user
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
