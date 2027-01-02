@@ -65,7 +65,7 @@ void LevelMeterComponent::updateLevels(int activeChannels, float leftLinear, flo
         if (clampedDb >= displayDb_[ch])
             displayDb_[ch] = clampedDb;
         else
-            displayDb_[ch] = std::max(kMeterFloorDb, displayDb_[ch] - kMeterDecayDbPerTick);
+            displayDb_[ch] = std::max(clampedDb, displayDb_[ch] - kMeterDecayDbPerTick);
 
         clipped_[ch] = (rawDb >= kClipThresholdDb);
     }
@@ -181,15 +181,24 @@ SubtriaAudioProcessorEditor::SubtriaAudioProcessorEditor(SubtriaAudioProcessor& 
     {
         const int selectedId = presetCombo_.getSelectedId();
         if (selectedId >= 1)
-            processor_.selectFactoryPreset(selectedId - 1);
+            selectFromEditor(selectedId - 1);
     };
     addAndMakeVisible(presetCombo_);
 
     initButton_.onClick = [this]()
     {
-        processor_.selectFactoryPreset(static_cast<int>(dsp::kInitPresetIndex));
+        selectFromEditor(static_cast<int>(dsp::kInitPresetIndex));
     };
     addAndMakeVisible(initButton_);
+
+    // Selecting the same item in a ComboBox does not fire onChange.
+    revertButton_.onClick = [this]()
+    {
+        const int index = processor_.getPublishedPresetIndex();
+        if (index >= 0)
+            selectFromEditor(index);
+    };
+    addAndMakeVisible(revertButton_);
 
     modifiedBadge_.setText("*", juce::dontSendNotification);
     modifiedBadge_.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
@@ -303,8 +312,10 @@ void SubtriaAudioProcessorEditor::resized()
     titleLabel_.setBounds(header.removeFromLeft(106));
     presetCombo_.setBounds(header.removeFromLeft(140));
     header.removeFromLeft(8);
+    modifiedBadge_.setBounds(header.removeFromLeft(16));
+    revertButton_.setBounds(header.removeFromLeft(66));
+    header.removeFromLeft(6);
     initButton_.setBounds(header.removeFromLeft(52));
-    modifiedBadge_.setBounds(header.removeFromLeft(22));
     bypassButton_.setBounds(header.removeFromRight(90));
 
     auto footer = bounds.removeFromBottom(28).reduced(12, 4);
@@ -375,6 +386,14 @@ void SubtriaAudioProcessorEditor::resized()
     outputMeter_.setBounds(meterCol);
 }
 
+void SubtriaAudioProcessorEditor::selectFromEditor(int index)
+{
+    if (processor_.selectFactoryPreset(index))
+        processor_.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}
+                                         .withProgramChanged(true)
+                                         .withNonParameterStateChanged(true));
+}
+
 void SubtriaAudioProcessorEditor::timerCallback()
 {
     const int channels = std::clamp(processor_.getPublishedChannelCount(), 1, dsp::kMaxChannels);
@@ -391,7 +410,11 @@ void SubtriaAudioProcessorEditor::timerCallback()
     if (presetCombo_.getSelectedId() != targetComboId)
         presetCombo_.setSelectedId(targetComboId, juce::dontSendNotification);
 
-    modifiedBadge_.setVisible(processor_.isActivePresetModified());
+    const bool modified = processor_.isActivePresetModified();
+    modifiedBadge_.setVisible(modified);
+    revertButton_.setEnabled(modified && presetIdx >= 0);
+    if (presetIdx < 0)
+        presetCombo_.setTextWhenNothingSelected(processor_.getActivePresetName());
 
     const juce::String chText = (channels == 1) ? "Mono" : "Stereo";
     const double srKhz = processor_.getPublishedSampleRate() * 0.001;

@@ -1,6 +1,6 @@
 # Subtria
 
-[1단계 구현 리뷰](docs/STAGE1_REVIEW.md) · [프리셋과 공연장 보정 계획](docs/SPEC.md#프리셋과-공연장-보정)
+[Windows REAPER 실연주 테스트 가이드](docs/REAPER_TEST.md) · [1단계 구현 리뷰](docs/STAGE1_REVIEW.md) · [프리셋과 공연장 보정 계획](docs/SPEC.md#프리셋과-공연장-보정)
 
 연주 강도에 따라 배음이 살아나고 저역의 중심이 유지되는 베이스 프로세서를 만든다.
 첫 대상은 Windows REAPER에서 사용하는 단일 VST3 플러그인이다. AU는 이후에 검토한다.
@@ -16,7 +16,7 @@
 - **1단계 리뷰 4개 결함 수정** (커밋 `a69c057`):
   1. `Input Trim` / `Preset Level` / `Output` 게인을 dB 도메인 `double` 정밀도로 스무딩하여 반대 방향 전환 중 출력 급증 제거 (`0.000e+00` 오차).
   2. `SubtriaState`의 `schemaVersion`, 필수 파라미터, 유한성·범위를 전체 검증해 손상/미래 버전 시 기존 상태를 100% 보존.
-  3. 비블로킹 `TripleBuffer` + 에폭 가드 및 `audioStartedSincePrepare_` 기반으로 초기 복원(샘플 0 즉시 적용)과 실시간 전환(무결 스냅샷 + 스무딩) 분리.
+  3. 비블로킹 `TripleBuffer`와 에폭 가드, 첫 유효 오디오 블록 기준으로 초기 복원(샘플 0 즉시 적용)과 실시간 전환(무결 스냅샷 + 스무딩) 분리.
   4. UI 타이머가 `ProcessorCore` 일반 필드 대신 `prepareToPlay()`가 게시하는 원자적 상태(`sampleRate`, `channelCount`, `latency`)만 읽도록 분리.
 - **2A단계 공통 프리앰프·EQ 및 상태 분리** (`src/dsp/`, `src/plugin/`):
   - 프리셋 이름 분기가 없는 공통 파라미터 기반 프리앰프(`PreampStage`: 동적 `Punch`, 터치 반응형 포화, 1차 TPT 상보 분할 기반 저역 보호 + `Blend`, 비선형 잔차 전용 5 Hz DC 블로커)와 `Tone EQ`(`Bass`, `Contour`, `Treble`, `Mid Freq`, `Mid Q`), `Preset Level`(`preset_level_db`), `Global EQ`(기본 Off/Flat, 독립 보정).
@@ -24,7 +24,8 @@
   - 읽기 전용 공장 프리셋 레지스트리(`src/dsp/FactoryPresets.h`): **`Init`** 및 **`Silk`** 등록 (`Grain`, `Wood`는 향후 동일 엔진의 데이터 프리셋으로 추가 예정).
   - 음색 전용 내부 프리셋 XML(`SubtriaTonePreset` v1) 직렬화/역직렬화: 외부 파일에 입력/출력/보정/Bypass가 섞여 있어도 무시하고 음색 값만 엄격 검증.
   - 3영역(`INPUT` | `TONE PRESET` | `GLOBAL / OUTPUT`) 최소 에디터 UI(`760×466`), 공장 프리셋 선택기, `Init` 버튼, 음색 범위 전용 수정 표시(`*`), 30 Hz 원자적 피크 미터.
-- **오프라인 테스트**: `subtria_dsp_tests` 20건, `subtria_plugin_tests` 15건(`dsp-only`, `linux-release`, `linux-debug` 경고 0건 통과).
+- **실연주 전환 보완** — Blend 재활성화, HPF Off와 EQ 0 dB 복귀, 빈 오디오 블록 이후 초기 복원, 중복 ID 검증을 추가했다. 공장 음색 편집 시 Revert로 현재 프리셋의 원래 값을 불러온다.
+- **오프라인 테스트** — Linux Release에서 `subtria_dsp_tests` 23건, `subtria_plugin_tests` 17건을 검증한다. 이전 단계 기록과 [이번 검증 결과](docs/verification/stage2a-transitions.md)를 구분한다.
 
 **미실행 / 남은 목표**
 - Windows MSVC 빌드, Windows REAPER 로드·재생·재열기·자동화·인스턴스 2개·GUI 개폐, Scarlett Solo 4세대(ASIO) 실연주 및 Silk 청음 평가는 미실행 상태다.

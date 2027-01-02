@@ -44,6 +44,7 @@ private:
 
     void initRotaryControl(RotaryControl& ctrl, const char* labelText, const char* paramId,
                            double defaultValue, bool compact = false);
+    void selectFromEditor(int index);
     void timerCallback() override;
 
     SubtriaAudioProcessor& processor_;
@@ -52,6 +53,7 @@ private:
     juce::Label titleLabel_;
     juce::ComboBox presetCombo_;
     juce::TextButton initButton_{"Init"};
+    juce::TextButton revertButton_{"Revert"};
     juce::Label modifiedBadge_;
     juce::ToggleButton bypassButton_;
 

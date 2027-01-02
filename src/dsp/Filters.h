@@ -10,12 +10,15 @@
 namespace subtria::dsp
 {
 
-// Double-precision Transposed Direct Form II biquad with exact identity fast paths and self-healing state.
+// Double-precision transposed direct form II. At 0 dB keep the cancelling
+// numerator and denominator so pending filter energy decays through a sweep.
+// Replacing them with identity coefficients would truncate the tail abruptly.
 class Biquad
 {
 public:
     void setIdentity() noexcept
     {
+        reset();
         b0_ = 1.0;
         b1_ = 0.0;
         b2_ = 0.0;
@@ -31,8 +34,7 @@ public:
 
     void setLowShelf(double sampleRate, double freqHz, double q, double gainDb) noexcept
     {
-        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb)
-            || std::abs(gainDb) < 1.0e-6)
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb))
         {
             setIdentity();
             return;
@@ -58,8 +60,7 @@ public:
 
     void setHighShelf(double sampleRate, double freqHz, double q, double gainDb) noexcept
     {
-        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb)
-            || std::abs(gainDb) < 1.0e-6)
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb))
         {
             setIdentity();
             return;
@@ -85,8 +86,7 @@ public:
 
     void setPeaking(double sampleRate, double freqHz, double q, double gainDb) noexcept
     {
-        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb)
-            || std::abs(gainDb) < 1.0e-6)
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(gainDb))
         {
             setIdentity();
             return;
@@ -112,7 +112,7 @@ public:
     void setHighPass(double sampleRate, double freqHz, double q) noexcept
     {
         if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || !std::isfinite(freqHz)
-            || freqHz <= 20.5)
+            || freqHz <= 0.0)
         {
             setIdentity();
             return;

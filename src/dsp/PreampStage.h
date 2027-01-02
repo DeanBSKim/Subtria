@@ -68,7 +68,12 @@ public:
 
         // Exact Blend 0% guarantee: Drive/Harmonics/Touch have zero effect while Punch & EQ stay active.
         if (blend <= 0.0)
+        {
+            // Keep the hidden DC estimate decaying instead of replaying a frozen offset
+            // when Blend is raised after a silent passage.
+            dcBlocker_.processLowPass(0.0);
             return u;
+        }
 
         const double baseDrive = 1.0 + 7.0 * std::clamp(drive, 0.0, 1.0);
         const double levelNorm = std::min(eTouch / kRefLevelMinus18, 4.0);

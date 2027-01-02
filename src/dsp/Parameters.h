@@ -58,6 +58,9 @@ inline constexpr float kMinGlobalLowCutHz = 20.0f;
 inline constexpr float kMaxGlobalLowCutHz = 120.0f;
 inline constexpr float kDefaultGlobalLowCutHz = 20.0f;
 
+// Preserve the existing Off range of the continuous host parameter.
+inline bool lowCutEnabled(float hz) noexcept { return hz > 20.5f; }
+
 inline constexpr float kMinGlobalLowFreqHz = 40.0f;
 inline constexpr float kMaxGlobalLowFreqHz = 250.0f;
 inline constexpr float kDefaultGlobalLowFreqHz = 120.0f;

@@ -63,6 +63,7 @@ private:
 
     // Global EQ & Bypass smoothers
     SmoothedValue globalEqMixSmoother_;
+    SmoothedValue globalLowCutMixSmoother_;
     SmoothedValue globalLowCutHzSmoother_;
     SmoothedValue globalLowFreqHzSmoother_;
     SmoothedValue globalLowDbSmoother_;

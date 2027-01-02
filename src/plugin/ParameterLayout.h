@@ -104,15 +104,17 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             juce::ParameterID{id, 1}, name, range, dsp::kDefaultUnit, attrs));
     };
 
-    auto addHzParam = [&](const char* id, const char* name, float minHz, float maxHz, float defaultHz, float skew)
+    auto addHzParam = [&](const char* id, const char* name, float minHz, float maxHz, float defaultHz, float skew, bool isLowCut = false)
     {
         juce::NormalisableRange<float> range(minHz, maxHz, 0.0f);
         range.skew = skew;
         const auto attrs = juce::AudioParameterFloatAttributes()
                                .withLabel("Hz")
-                               .withStringFromValueFunction([minHz, maxHz, defaultHz](float v, int)
+                               .withStringFromValueFunction([minHz, maxHz, defaultHz, isLowCut](float v, int)
                                {
                                    const float safe = dsp::sanitizeRange(v, minHz, maxHz, defaultHz);
+                                   if (isLowCut && !dsp::lowCutEnabled(safe))
+                                       return juce::String("Off");
                                    return juce::String(std::lround(safe)) + " Hz";
                                })
                                .withValueFromStringFunction([minHz, maxHz, defaultHz](const juce::String& t)
@@ -179,7 +181,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     // --- Global Venue Calibration & Master Output Scope (kept across tone presets) ---
     addBoolParam(dsp::kGlobalEqEnabledParamId, "Global EQ", dsp::kDefaultGlobalEqEnabled);
     addHzParam(dsp::kGlobalLowCutHzParamId, "Global Low Cut",
-               dsp::kMinGlobalLowCutHz, dsp::kMaxGlobalLowCutHz, dsp::kDefaultGlobalLowCutHz, 0.6f);
+               dsp::kMinGlobalLowCutHz, dsp::kMaxGlobalLowCutHz, dsp::kDefaultGlobalLowCutHz, 0.6f, true);
     addHzParam(dsp::kGlobalEqLowFreqHzParamId, "Global Low Freq",
                dsp::kMinGlobalLowFreqHz, dsp::kMaxGlobalLowFreqHz, dsp::kDefaultGlobalLowFreqHz, 0.6f);
     addDbParam(dsp::kGlobalEqLowDbParamId, "Global Low", dsp::kMinEqDb, dsp::kMaxEqDb, dsp::kDefaultEqDb);

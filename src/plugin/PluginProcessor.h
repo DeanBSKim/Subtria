@@ -73,18 +73,12 @@ public:
     int getPublishedLatencySamples() const noexcept { return publishedLatencySamples_.load(std::memory_order_acquire); }
 
 private:
-    struct PublishedBundle
-    {
-        dsp::Parameters params{};
-        bool snapImmediately = false;
-    };
-
     void cacheParameterPointers() noexcept;
     void storeBaselineTone(const dsp::ToneParameters& tone) noexcept;
     dsp::ToneParameters loadBaselineTone() const noexcept;
     dsp::ToneParameters readToneFromApvts() const noexcept;
     dsp::Parameters readParametersFromApvts() const noexcept;
-    dsp::Parameters acquireAudioParameters(bool& snapOut) noexcept;
+    dsp::Parameters acquireAudioParameters() noexcept;
     void runAudioBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages, bool forceBypass);
     void applyToneBulkUpdate(const dsp::ToneParameters& newTone, const PresetMetadata& meta, int factoryIndex);
 
@@ -125,9 +119,9 @@ private:
     std::atomic<int> publishedPresetIndex_{0};
 
     std::atomic<std::uint64_t> bulkEpoch_{0u};
-    dsp::TripleBuffer<PublishedBundle> bundleMailbox_;
+    dsp::TripleBuffer<dsp::Parameters> bundleMailbox_;
     dsp::Parameters lastCoherentParams_{};
-    std::atomic<bool> audioStartedSincePrepare_{false};
+    bool firstAudioBlock_ = true; // Audio thread only, reset by prepareToPlay.
 
     // Atomic UI status snapshots published by prepareToPlay().
     std::atomic<double> publishedSampleRate_{48000.0};

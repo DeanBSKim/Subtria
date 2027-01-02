@@ -1108,6 +1108,68 @@ void test_three_way_opposite_gain_transition_unity(TestContext& ctx)
               << "  three_way_gain_max_abs_err=" << worstErr << std::defaultfloat << "\n";
 }
 
+void test_blend_reopens_silently(TestContext& ctx)
+{
+    for (double sr : kSampleRates)
+    {
+        ProcessorCore core;
+        core.prepare({sr, 128, 1});
+        Parameters p;
+        p.tone.drive = p.tone.blend = p.tone.harmonics = 1.0f;
+        core.setParameters(p, true);
+        std::vector<std::vector<float>> tone{makeSine(static_cast<std::size_t>(sr), sr, 300.0, 0.5f)};
+        processInBlocks(core, tone, 128, p);
+        p.tone.blend = 0.0f;
+        std::vector<std::vector<float>> silence(1, std::vector<float>(static_cast<std::size_t>(sr)));
+        processInBlocks(core, silence, 128, p);
+        p.tone.blend = 1.0f;
+        std::vector<std::vector<float>> reopen(1, std::vector<float>(1024));
+        processInBlocks(core, reopen, 128, p);
+        std::cout << "  blend_reopen_peak=" << peakLinear(reopen[0]) << "\n";
+        SUBTRIA_EXPECT(ctx, peakLinear(reopen[0]) < 1.0e-6f);
+    }
+}
+
+void checkEqReturnToFlat(TestContext& ctx, bool highPass)
+{
+    for (double sr : kSampleRates)
+    {
+        ProcessorCore core;
+        core.prepare({sr, 128, 1});
+        Parameters p;
+        if (highPass)
+        {
+            p.global.globalEqEnabled = true;
+            p.global.globalLowCutHz = 50.0f;
+        }
+        else
+            p.tone.bassDb = 12.0f;
+        core.setParameters(p, true);
+        const int start = static_cast<int>(sr);
+        auto samples = makeSine(static_cast<std::size_t>(start + 8192), sr, 41.0, 0.25f);
+        const auto dry = samples;
+        for (int offset = 0; offset < start; offset += 128)
+        {
+            auto* ptr = samples.data() + offset;
+            core.process(&ptr, 1, std::min(128, start - offset));
+        }
+        p.tone.bassDb = 0.0f;
+        p.global.globalLowCutHz = subtria::dsp::kDefaultGlobalLowCutHz;
+        core.setParameters(p);
+        float jump = 0.0f;
+        for (int offset = start; offset < start + 8192; offset += 128)
+        {
+            auto* ptr = samples.data() + offset;
+            core.process(&ptr, 1, 128);
+            for (int i = 0; i < 128; ++i)
+                jump = std::max(jump, std::abs(ptr[i] - ptr[i - 1]));
+        }
+        std::cout << (highPass ? "  hpf_off_max_delta=" : "  bass_flat_max_delta=") << jump << "\n";
+        SUBTRIA_EXPECT(ctx, jump < 0.01f);
+        SUBTRIA_EXPECT_NEAR(ctx, samples.back(), dry.back(), 1.0e-6f);
+    }
+}
+
 } // namespace
 
 int main()
@@ -1133,5 +1195,8 @@ int main()
     ctx.run("test_tone_eq_and_global_eq_response_and_flat_identity", test_tone_eq_and_global_eq_response_and_flat_identity);
     ctx.run("test_stage2a_silk_block_invariance_and_nan_recovery", test_stage2a_silk_block_invariance_and_nan_recovery);
     ctx.run("test_three_way_opposite_gain_transition_unity", test_three_way_opposite_gain_transition_unity);
+    ctx.run("test_blend_reopens_silently", test_blend_reopens_silently);
+    ctx.run("test_global_hpf_sweep_to_off", [](TestContext& t) { checkEqReturnToFlat(t, true); });
+    ctx.run("test_bass_sweep_to_flat", [](TestContext& t) { checkEqReturnToFlat(t, false); });
     return ctx.finish("subtria_dsp_tests");
 }

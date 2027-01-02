@@ -70,21 +70,29 @@ bool tryParseStrictFiniteDouble(const juce::var& value, double& out) noexcept
     return true;
 }
 
+// A duplicate ID must not silently select the first (possibly louder) value.
+bool readUniqueValue(const juce::ValueTree& incoming, const char* paramId, double& parsed)
+{
+    juce::ValueTree match;
+    for (const auto& child : incoming)
+    {
+        if (child.getProperty("id").toString() != paramId)
+            continue;
+        if (match.isValid() || !child.hasType("PARAM"))
+            return false;
+        match = child;
+    }
+    return match.isValid() && tryParseStrictFiniteDouble(match.getProperty("value"), parsed);
+}
+
 bool tryReadRequiredFloatInRange(const juce::ValueTree& incoming,
                                  const char* paramId,
                                  float minVal,
                                  float maxVal,
                                  float& out)
 {
-    static const juce::Identifier kIdProp("id");
-    static const juce::Identifier kValueProp("value");
-
-    const auto child = incoming.getChildWithProperty(kIdProp, juce::String(paramId));
-    if (!child.isValid() || !child.hasProperty(kValueProp))
-        return false;
-
     double parsed = 0.0;
-    if (!tryParseStrictFiniteDouble(child.getProperty(kValueProp), parsed))
+    if (!readUniqueValue(incoming, paramId, parsed))
         return false;
 
     if (!dsp::isValidInRange(parsed, static_cast<double>(minVal), static_cast<double>(maxVal)))
@@ -96,15 +104,8 @@ bool tryReadRequiredFloatInRange(const juce::ValueTree& incoming,
 
 bool tryReadRequiredBool(const juce::ValueTree& incoming, const char* paramId, bool& out)
 {
-    static const juce::Identifier kIdProp("id");
-    static const juce::Identifier kValueProp("value");
-
-    const auto child = incoming.getChildWithProperty(kIdProp, juce::String(paramId));
-    if (!child.isValid() || !child.hasProperty(kValueProp))
-        return false;
-
     double parsed = 0.0;
-    if (!tryParseStrictFiniteDouble(child.getProperty(kValueProp), parsed))
+    if (!readUniqueValue(incoming, paramId, parsed))
         return false;
 
     if (dsp::isExactEqual(parsed, 0.0))

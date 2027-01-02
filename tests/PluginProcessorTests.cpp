@@ -166,6 +166,14 @@ void test_plugin_metadata_and_bypass_parameter(TestContext& ctx)
     auto* apvtsBypass = proc.getValueTreeState().getParameter(subtria::dsp::kBypassParamId);
     SUBTRIA_EXPECT(ctx, bypassParam == apvtsBypass);
     SUBTRIA_EXPECT(ctx, proc.getParameters().size() == 21);
+    auto* hpf = proc.getValueTreeState().getParameter(subtria::dsp::kGlobalLowCutHzParamId);
+    SUBTRIA_EXPECT(ctx, hpf != nullptr);
+    if (hpf != nullptr)
+    {
+        SUBTRIA_EXPECT(ctx, hpf->getText(0.0f, 32) == "Off");
+        SUBTRIA_EXPECT(ctx, hpf->getText(hpf->convertTo0to1(35.0f), 32) == "35 Hz");
+        SUBTRIA_EXPECT_NEAR(ctx, hpf->getValueForText("Off"), 0.0f, 1.0e-6f);
+    }
     SUBTRIA_EXPECT(ctx, proc.getNumFactoryPresets() == 2);
     SUBTRIA_EXPECT(ctx, proc.getFactoryPresetName(0) == "Init");
     SUBTRIA_EXPECT(ctx, proc.getFactoryPresetName(1) == "Silk");
@@ -842,6 +850,33 @@ void test_plugin_preset_modified_indicator_scope(TestContext& ctx)
     SUBTRIA_EXPECT(ctx, !proc.isActivePresetModified());
 }
 
+void test_plugin_empty_block_before_restore(TestContext& ctx)
+{
+    SubtriaAudioProcessor proc;
+    proc.prepareToPlay(48000.0, 128);
+    juce::AudioBuffer<float> empty(2, 0);
+    juce::MidiBuffer midi;
+    proc.processBlock(empty, midi);
+    const auto state = makeV1Blob("1", "0.0", "-12.0", "0.0");
+    proc.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    juce::AudioBuffer<float> first(2, 128);
+    first.clear();
+    first.setSample(0, 0, 0.5f);
+    proc.processBlock(first, midi);
+    SUBTRIA_EXPECT_NEAR(ctx, first.getSample(0, 0), 0.5f * dbToLinDouble(-12.0), 1.0e-6f);
+}
+
+void test_plugin_ambiguous_preset_rejected(TestContext& ctx)
+{
+    SubtriaAudioProcessor proc;
+    auto xml = juce::XmlDocument::parse(proc.exportCurrentTonePresetXml("Ambiguous"));
+    auto* duplicate = xml->createNewChildElement("PARAM");
+    duplicate->setAttribute("id", subtria::dsp::kPresetLevelDbParamId);
+    duplicate->setAttribute("value", "12.0");
+    SUBTRIA_EXPECT(ctx, !proc.applyTonePresetFromXml(xml->toString()));
+    SUBTRIA_EXPECT(ctx, proc.getActivePresetName() == "Init");
+}
+
 } // namespace
 
 int main()
@@ -864,5 +899,7 @@ int main()
     ctx.run("test_plugin_preset_switch_preserves_input_global_and_bypass", test_plugin_preset_switch_preserves_input_global_and_bypass);
     ctx.run("test_plugin_tone_preset_xml_isolation_and_failure_recovery", test_plugin_tone_preset_xml_isolation_and_failure_recovery);
     ctx.run("test_plugin_preset_modified_indicator_scope", test_plugin_preset_modified_indicator_scope);
+    ctx.run("test_plugin_empty_block_before_restore", test_plugin_empty_block_before_restore);
+    ctx.run("test_plugin_ambiguous_preset_rejected", test_plugin_ambiguous_preset_rejected);
     return ctx.finish("subtria_plugin_tests");
 }

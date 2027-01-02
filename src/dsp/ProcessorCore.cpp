@@ -56,6 +56,7 @@ void ProcessorCore::prepare(const ProcessSpec& spec)
     midQSmoother_.prepare(sampleRate_, kParamSmoothTimeSeconds);
 
     globalEqMixSmoother_.prepare(sampleRate_, kToggleSmoothTimeSeconds);
+    globalLowCutMixSmoother_.prepare(sampleRate_, kToggleSmoothTimeSeconds);
     globalLowCutHzSmoother_.prepare(sampleRate_, kParamSmoothTimeSeconds);
     globalLowFreqHzSmoother_.prepare(sampleRate_, kParamSmoothTimeSeconds);
     globalLowDbSmoother_.prepare(sampleRate_, kParamSmoothTimeSeconds);
@@ -130,6 +131,7 @@ void ProcessorCore::setParameters(const Parameters& params, bool snap) noexcept
         midQSmoother_.setCurrentAndTarget(static_cast<double>(t.midQ));
 
         globalEqMixSmoother_.setCurrentAndTarget(g.globalEqEnabled ? 1.0 : 0.0);
+        globalLowCutMixSmoother_.setCurrentAndTarget(lowCutEnabled(g.globalLowCutHz) ? 1.0 : 0.0);
         globalLowCutHzSmoother_.setCurrentAndTarget(static_cast<double>(g.globalLowCutHz));
         globalLowFreqHzSmoother_.setCurrentAndTarget(static_cast<double>(g.globalLowFreqHz));
         globalLowDbSmoother_.setCurrentAndTarget(static_cast<double>(g.globalLowDb));
@@ -171,6 +173,7 @@ void ProcessorCore::setParameters(const Parameters& params, bool snap) noexcept
         midQSmoother_.setTarget(static_cast<double>(t.midQ));
 
         globalEqMixSmoother_.setTarget(g.globalEqEnabled ? 1.0 : 0.0);
+        globalLowCutMixSmoother_.setTarget(lowCutEnabled(g.globalLowCutHz) ? 1.0 : 0.0);
         globalLowCutHzSmoother_.setTarget(static_cast<double>(g.globalLowCutHz));
         globalLowFreqHzSmoother_.setTarget(static_cast<double>(g.globalLowFreqHz));
         globalLowDbSmoother_.setTarget(static_cast<double>(g.globalLowDb));
@@ -228,6 +231,7 @@ void ProcessorCore::process(float* const* channels, int numChannels, int numSamp
             updateToneEqCoeffs(bassDb, contourDb, trebleDb, midFreqHz, midQ);
 
         const double globalEqMix = globalEqMixSmoother_.next();
+        const double lowCutMix = globalLowCutMixSmoother_.next();
         const bool globalEqMoving = globalLowCutHzSmoother_.isSmoothing()
                                     || globalLowFreqHzSmoother_.isSmoothing()
                                     || globalLowDbSmoother_.isSmoothing()
@@ -266,8 +270,10 @@ void ProcessorCore::process(float* const* channels, int numChannels, int numSamp
             s = sanitizeSampleDouble(s * presetGain);
 
             // Always tick Global EQ filters to prevent stale state pops when toggled on.
-            double gOut = globalLowCut_[idx].processSample(s);
-            gOut = globalLow_[idx].processSample(gOut);
+            // Fade the HPF independently at its Off detent. Switching a live
+            // transposed biquad to identity would expose its old delay states.
+            const double highPassed = globalLowCut_[idx].processSample(s);
+            double gOut = globalLow_[idx].processSample(std::lerp(s, highPassed, lowCutMix));
             gOut = globalHigh_[idx].processSample(gOut);
 
             if (globalEqMix >= 1.0)
